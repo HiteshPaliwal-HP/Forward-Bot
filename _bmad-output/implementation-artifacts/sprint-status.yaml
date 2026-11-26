@@ -33,7 +33,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 
 generated: "2026-06-02"
-last_updated: "2026-09-07"
+last_updated: "2026-11-27"
 work_started: "2026-06-02"
 work_completed: "2026-06-09"
 first_story_created: "2026-06-02"
@@ -115,26 +115,30 @@ development_status:
 
   epic-7-retrospective: done
 
+  # ===== EPIC 8: UX Enhancements =====
+  epic-8: in-progress
+
+  8-1-clone-forward-rule-ui-prefill: review
+
 # SPRINT SUMMARY
 # ===============
 summary:
-  total_epics: 7
-  total_stories: 27
+  total_epics: 8
+  total_stories: 28
   total_retrospectives: 7
 
   epics_backlog: 0
-  epics_in_progress: 0
+  epics_in_progress: 1
   epics_done: 7
 
   stories_backlog: 0
-  stories_ready_for_dev: 0
+  stories_ready_for_dev: 1
   stories_in_progress: 0
   stories_in_review: 0
   stories_done: 27
 
   retrospectives_optional: 0
   retrospectives_done: 7
-
 
 # STORY ORDERING & DEPENDENCIES
 # ==============================

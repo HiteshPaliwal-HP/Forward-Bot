@@ -5,6 +5,7 @@ import {
   rulesApi, 
   type ForwardingRule, 
   type RuleCreatePayload,
+  type ReplacementRule,
   type ReplacementRulePayload
 } from "@/api/rules";
 import { sourcesApi } from "@/api/sources";
@@ -139,6 +140,112 @@ export default function ForwardEdit() {
   const [formData, setFormData] = useState<RuleCreatePayload>(DEFAULT_RULE);
   const attributionFormatInputRef = useRef<HTMLInputElement>(null);
 
+  // Copy-from-existing-rule state (create mode only)
+  const [isCopyChecked, setIsCopyChecked] = useState(false);
+  const [copyFromRuleId, setCopyFromRuleId] = useState<string | null>(null);
+  const [copiedReplacements, setCopiedReplacements] = useState<ReplacementRule[]>([]);
+  const [isCopyingReplacements, setIsCopyingReplacements] = useState(false);
+
+  const resetCopyState = () => {
+    setIsCopyChecked(false);
+    setCopyFromRuleId(null);
+    setCopiedReplacements([]);
+    setFormData(DEFAULT_RULE);
+    setApiErrors({});
+  };
+
+  // Fetch all rules when copy checkbox is checked
+  const { data: forwardsData, isLoading: isForwardsLoading, isError: isForwardsError } = useQuery({
+    queryKey: [...queryKeys.rules.list(), "all", 200],
+    queryFn: () => rulesApi.fetchRules({ page_size: 200 }),
+    enabled: isNewRule && isCopyChecked,
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    if (isForwardsError && isCopyChecked) {
+      toast.error("Failed to load existing forwards — cannot prefill.");
+      resetCopyState();
+    }
+  }, [isForwardsError, isCopyChecked]);
+
+  const sourceMap = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const s of sourcesData?.items ?? []) m[s.id] = s.display_name;
+    return m;
+  }, [sourcesData]);
+
+  const forwardOptions: SearchableSelectOption[] = useMemo(() => {
+    if (!forwardsData?.items) return [];
+    return forwardsData.items
+      .map(rule => ({
+        value: rule.id,
+        label: `${sourceMap[rule.source_id] ?? rule.source_id} → ${rule.destination_channel}`,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [forwardsData, sourceMap]);
+
+  const copyFromRule = useMemo(
+    () => forwardsData?.items.find(r => r.id === copyFromRuleId) ?? null,
+    [forwardsData, copyFromRuleId]
+  );
+
+  const selectedForwardLabel = useMemo(
+    () => forwardOptions.find(opt => opt.value === copyFromRuleId)?.label ?? "",
+    [forwardOptions, copyFromRuleId]
+  );
+
+  // Prefill form from selected rule (always force is_active: false)
+  useEffect(() => {
+    if (!copyFromRule) return;
+    setApiErrors({});
+    setFormData({
+      source_id: copyFromRule.source_id,
+      destination_channel: copyFromRule.destination_channel,
+      is_active: false,
+      keyword_match_mode: copyFromRule.keyword_match_mode,
+      block_keywords: copyFromRule.block_keywords,
+      allow_keywords: copyFromRule.allow_keywords,
+      media_type_filter: copyFromRule.media_type_filter,
+      remove_links: copyFromRule.remove_links,
+      remove_hashtags: copyFromRule.remove_hashtags,
+      remove_mentions: copyFromRule.remove_mentions,
+      forward_media: copyFromRule.forward_media,
+      sampling: copyFromRule.sampling,
+      time_window: copyFromRule.time_window,
+      attribution: copyFromRule.attribution,
+      auto_replace_source_refs: copyFromRule.auto_replace_source_refs,
+      media_replacement: copyFromRule.media_replacement,
+    });
+  }, [copyFromRule]);
+
+  // Fetch replacement rules for the copied rule
+  const {
+    data: copiedReplacementsData,
+    isLoading: isCopiedReplacementsLoading,
+    isError: isCopiedReplacementsError,
+  } = useQuery({
+    queryKey: queryKeys.rules.replacements(copyFromRuleId ?? ""),
+    queryFn: () => rulesApi.fetchReplacementRules(copyFromRuleId!),
+    enabled: isNewRule && !!copyFromRuleId,
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    if (!copyFromRuleId) {
+      setCopiedReplacements([]);
+      return;
+    }
+    setCopiedReplacements(copiedReplacementsData?.items ?? []);
+  }, [copyFromRuleId, copiedReplacementsData]);
+
+  useEffect(() => {
+    if (isCopiedReplacementsError && copyFromRuleId) {
+      toast.error("Failed to load replacement rules for the selected forward.");
+      setCopiedReplacements([]);
+    }
+  }, [isCopiedReplacementsError, copyFromRuleId]);
+
   // Sync Form State from fetched data
   useEffect(() => {
     if (ruleData) {
@@ -213,8 +320,33 @@ export default function ForwardEdit() {
   // Mutations
   const createRuleMutation = useMutation({
     mutationFn: (payload: RuleCreatePayload) => rulesApi.createRule(payload),
-    onSuccess: () => {
-      toast.success("Rule created successfully.");
+    onSuccess: async (createdRule) => {
+      if (copiedReplacements.length > 0) {
+        setIsCopyingReplacements(true);
+        const failed: string[] = [];
+        for (const r of copiedReplacements) {
+          try {
+            await rulesApi.createReplacementRule(createdRule.id, {
+              search_text: r.search_text,
+              replacement_text: r.replacement_text,
+              match_mode: r.match_mode,
+              is_active: r.is_active,
+            });
+          } catch {
+            failed.push(r.search_text);
+          }
+        }
+        setIsCopyingReplacements(false);
+        if (failed.length > 0) {
+          toast.error(`Rule created, but failed to copy replacements: ${failed.join(", ")}`, {
+            duration: Infinity,
+          });
+        } else {
+          toast.success("Rule and replacement rules created successfully.");
+        }
+      } else {
+        toast.success("Rule created successfully.");
+      }
       queryClient.invalidateQueries({ queryKey: queryKeys.rules.list() });
       navigate("/forwards");
     },
@@ -260,6 +392,7 @@ export default function ForwardEdit() {
 
   // Submit Handler
   const handleSubmit = () => {
+    if (isCopyingReplacements || isCopiedReplacementsLoading) return;
     setApiErrors({});
     if (isNewRule) {
       createRuleMutation.mutate(formData);
@@ -284,7 +417,7 @@ export default function ForwardEdit() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [formData, showImageBrowser, editingRepId]);
+  }, [formData, showImageBrowser, editingRepId, isCopyingReplacements, isCopiedReplacementsLoading]);
 
   // Insert chip tokens at cursor helper
   const handleInsertToken = (token: string) => {
@@ -356,6 +489,11 @@ export default function ForwardEdit() {
       case "attribution":
         return formData.attribution.enabled ? `${formData.attribution.position}: ${formData.attribution.format}` : "Inactive";
       case "replacements": {
+        if (isNewRule) {
+          return copiedReplacements.length > 0
+            ? `${copiedReplacements.length} rule(s) to copy`
+            : "None";
+        }
         const count = replacementsData?.items.length || 0;
         return count > 0 ? `${count} rule(s) configured` : "None";
       }
@@ -456,11 +594,11 @@ export default function ForwardEdit() {
           </Button>
           <Button 
             onClick={handleSubmit} 
-            disabled={createRuleMutation.isPending || updateRuleMutation.isPending}
+            disabled={createRuleMutation.isPending || updateRuleMutation.isPending || isCopyingReplacements || isCopiedReplacementsLoading}
             className="flex items-center gap-1.5"
             size="sm"
           >
-            {(createRuleMutation.isPending || updateRuleMutation.isPending) ? (
+            {(createRuleMutation.isPending || updateRuleMutation.isPending || isCopyingReplacements) ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Save className="w-3.5 h-3.5" />
@@ -469,6 +607,73 @@ export default function ForwardEdit() {
           </Button>
         </div>
       </div>
+
+      {/* Copy-from checkbox & prefill banner (create mode only) */}
+      {isNewRule && (
+        <>
+          <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-3">
+            <label className="flex items-center gap-2 cursor-pointer select-none text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={isCopyChecked}
+                onChange={e => {
+                  if (e.target.checked) {
+                    setIsCopyChecked(true);
+                  } else {
+                    resetCopyState();
+                  }
+                }}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+              />
+              Copy from existing forward
+            </label>
+
+            {isCopyChecked && (
+              isForwardsLoading ? (
+                <div className="h-10 w-full rounded-md border border-border bg-muted animate-pulse flex items-center gap-2 px-3 text-xs text-muted-foreground">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                  <span>Loading existing forwards…</span>
+                </div>
+              ) : (
+                <SearchableSelect
+                  options={forwardOptions}
+                  value={copyFromRuleId ?? ""}
+                  onChange={val => {
+                    if (val) {
+                      setCopyFromRuleId(val);
+                    } else {
+                      setCopyFromRuleId(null);
+                      setCopiedReplacements([]);
+                      setFormData(DEFAULT_RULE);
+                    }
+                  }}
+                  placeholder="Select a forward to copy…"
+                  searchPlaceholder="Type to filter forwards..."
+                />
+              )
+            )}
+          </div>
+
+          {copyFromRule && selectedForwardLabel && (
+            <div className="flex items-center justify-between gap-3 rounded-md border border-primary/30 bg-primary/5 px-3 py-2.5 text-sm text-foreground">
+              <div className="flex items-center gap-2">
+                <Info className="w-4 h-4 text-primary shrink-0" />
+                <span>
+                  Prefilled from: <strong>{selectedForwardLabel}</strong>. Modify as needed before saving.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={resetCopyState}
+                aria-label="Clear prefill"
+                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </>
+      )}
 
       {/* Accordion Panels */}
       <div className="flex flex-col gap-3.5 mt-1">
@@ -1196,9 +1401,42 @@ export default function ForwardEdit() {
           onToggle={() => togglePanel("replacements")}
         >
           {isNewRule ? (
-            <div className="flex items-center gap-2 p-3 bg-muted border border-border rounded-lg text-muted-foreground text-sm font-semibold select-none">
-              <Info className="w-4 h-4 text-primary shrink-0" />
-              <span>Save the forwarding rule first to configure text replacement rules.</span>
+            <div className="flex flex-col gap-3">
+              {copiedReplacements.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs text-muted-foreground italic">
+                    These replacement rules will be copied when you save.
+                  </p>
+                  <div className="border border-border rounded-lg bg-card overflow-hidden">
+                    <table className="w-full text-left border-collapse text-xs md:text-sm font-medium">
+                      <thead>
+                        <tr className="border-b border-border bg-muted-bg text-muted-foreground font-bold uppercase tracking-wider text-[11px]">
+                          <th className="py-2.5 px-3">Search Text</th>
+                          <th className="py-2.5 px-3">Replacement</th>
+                          <th className="py-2.5 px-3 w-24">Match Mode</th>
+                          <th className="py-2.5 px-3 w-16 text-center">Active</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {copiedReplacements.map((rep) => (
+                          <tr key={rep.id} className="hover:bg-muted/30">
+                            <td className="py-2 px-3 font-mono text-xs">{rep.search_text}</td>
+                            <td className="py-2 px-3 font-mono text-xs">{rep.replacement_text}</td>
+                            <td className="py-2 px-3 text-xs capitalize">{rep.match_mode}</td>
+                            <td className="py-2 px-3 text-center text-xs">
+                              {rep.is_active ? "Yes" : "No"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center gap-2 p-3 bg-muted border border-border rounded-lg text-muted-foreground text-sm font-semibold select-none">
+                <Info className="w-4 h-4 text-primary shrink-0" />
+                <span>Save the forwarding rule first to configure text replacement rules.</span>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col gap-4 select-none">
