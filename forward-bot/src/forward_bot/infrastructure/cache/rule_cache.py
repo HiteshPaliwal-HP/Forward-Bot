@@ -67,6 +67,23 @@ class RuleCache:
     version: int = 0
     refreshed_at: Optional[datetime] = None
 
+    @property
+    def rules_by_id(self) -> dict:
+        """Returns a dict mapping rule.id -> ForwardingRule for O(1) lookup.
+
+        Built lazily on first access; the frozen dataclass guarantees the
+        underlying ``rules`` list never changes so the result is always valid
+        for the lifetime of this snapshot.
+        """
+        # Use object.__getattribute__ to bypass the frozen-dataclass write guard
+        # when caching the computed dict as a hidden instance attribute.
+        try:
+            return object.__getattribute__(self, "_rules_by_id_cache")
+        except AttributeError:
+            mapping = {rule.id: rule for rule in self.rules}
+            object.__setattr__(self, "_rules_by_id_cache", mapping)
+            return mapping
+
 
 class CacheHolder:
     """Singleton holder for the current ``RuleCache`` snapshot.

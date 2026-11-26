@@ -698,6 +698,36 @@ class TelegramWorker:
                 text = event.message.message or ""
                 caption = None
 
+            # --- Apply all text-transform rules (replacement, link/hashtag/mention
+            #     removal, source-ref replace, whitespace, attribution) to the
+            #     edited message, mirroring what the pipeline does on new messages. ---
+            cache = CacheHolder.current
+            rule = cache.rules_by_id.get(mapping.forwarding_rule_id) if cache else None
+            source = cache.sources.get(rule.source_id) if (cache and rule) else None
+
+            if rule is not None and source is not None:
+                transform_ctx = PipelineContext(
+                    text=text,
+                    caption=caption,
+                    media=media,
+                    attribution_decided=False,
+                    reply_target_destination_id=None,
+                    correlation_id=correlation_id,
+                    rule=rule,
+                    source=source,
+                    metadata={},
+                )
+                transform_ctx = await self.pipeline_engine.apply_text_transforms(transform_ctx)
+                text = transform_ctx.text
+                caption = transform_ctx.caption
+            else:
+                structlog.get_logger().warning(
+                    "edit_transform_skipped",
+                    rule_id=mapping.forwarding_rule_id,
+                    correlation_id=correlation_id,
+                    message="Rule or source not found in cache; forwarding edited message without transforms.",
+                )
+
             await propagate_edit(
                 client=telegram_client.client,
                 destination_channel_id=mapping.destination_channel_id,

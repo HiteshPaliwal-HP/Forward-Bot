@@ -65,6 +65,56 @@ class PipelineEngine:
                 PersistMappingStep(mapping_repository),
             ]
 
+        # Text-transform steps that are safe to re-run on edited messages.
+        # These are the steps that mutate text/caption content (no filtering,
+        # no delivery, no mapping persistence).
+        self._text_transform_steps: List[PipelineStep] = [
+            SourceRefReplaceStep(),
+            TextReplacementStep(),
+            LinkRemovalStep(),
+            HashtagRemovalStep(),
+            MentionRemovalStep(),
+            WhitespaceStep(),
+            AttributionStep(),
+        ]
+
+    async def apply_text_transforms(self, ctx: PipelineContext) -> PipelineContext:
+        """Runs only the text-mutation steps on ctx (used for edit propagation).
+
+        Skips all filter, block, delivery, and mapping-persistence steps so that
+        edits are never dropped — only their text content is transformed exactly
+        as it would have been on the original send.
+
+        Returns the mutated context (never a BlockedOutcome).
+        """
+        current_ctx = ctx
+        for step in self._text_transform_steps:
+            try:
+                result = await step.apply(current_ctx)
+                # If a transform step somehow returns BlockedOutcome, skip it and
+                # keep the context unchanged rather than dropping the edit.
+                if isinstance(result, BlockedOutcome):
+                    logger.warning(
+                        "edit_transform_step_blocked",
+                        step=step.name,
+                        correlation_id=current_ctx.correlation_id,
+                        reason=result.reason,
+                        message="Text transform step returned BlockedOutcome during edit; skipping step.",
+                    )
+                    continue
+                current_ctx = result
+            except Exception as e:
+                traceback_str = traceback.format_exc()
+                logger.error(
+                    "edit_transform_step_error",
+                    step=step.name,
+                    correlation_id=current_ctx.correlation_id,
+                    error=str(e),
+                    traceback=traceback_str,
+                    message="Text transform step raised during edit propagation; skipping step.",
+                )
+        return current_ctx
+
     async def execute(self, ctx: PipelineContext) -> PipelineContext | BlockedOutcome:
         """Executes the pipeline steps in sequence.
 
