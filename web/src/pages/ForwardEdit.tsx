@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { 
-  rulesApi, 
-  type ForwardingRule, 
+import {
+  rulesApi,
+  type ForwardingRule,
   type RuleCreatePayload,
   type ReplacementRule,
   type ReplacementRulePayload
@@ -15,13 +15,13 @@ import { queryKeys } from "@/lib/queryKeys";
 import { CollapsiblePanel, ActivationBanner, Button } from "@/components/shared";
 import { SearchableSelect, type SearchableSelectOption } from "@/components/ui/searchable-select";
 import { toast } from "sonner";
-import { 
-  Save, 
-  X, 
-  Plus, 
-  Edit, 
-  Trash2, 
-  Loader2, 
+import {
+  Save,
+  X,
+  Plus,
+  Edit,
+  Trash2,
+  Loader2,
   Info,
   FolderOpen
 } from "lucide-react";
@@ -146,16 +146,25 @@ export default function ForwardEdit() {
   const [copiedReplacements, setCopiedReplacements] = useState<ReplacementRule[]>([]);
   const [isCopyingReplacements, setIsCopyingReplacements] = useState(false);
 
+  const lastPrefilledRuleIdRef = useRef<string | null>(null);
+
   const resetCopyState = () => {
     setIsCopyChecked(false);
     setCopyFromRuleId(null);
     setCopiedReplacements([]);
+    lastPrefilledRuleIdRef.current = null;
     setFormData(DEFAULT_RULE);
     setApiErrors({});
   };
 
   // Fetch all rules when copy checkbox is checked
-  const { data: forwardsData, isLoading: isForwardsLoading, isError: isForwardsError } = useQuery({
+  const {
+    data: forwardsData,
+    isLoading: isForwardsLoading,
+    isFetching: isForwardsFetching,
+    isError: isForwardsError,
+    refetch: refetchForwards,
+  } = useQuery({
     queryKey: [...queryKeys.rules.list(), "all", 200],
     queryFn: () => rulesApi.fetchRules({ page_size: 200 }),
     enabled: isNewRule && isCopyChecked,
@@ -163,11 +172,13 @@ export default function ForwardEdit() {
   });
 
   useEffect(() => {
-    if (isForwardsError && isCopyChecked) {
+    if (isForwardsError && !isForwardsFetching && isCopyChecked) {
       toast.error("Failed to load existing forwards — cannot prefill.");
-      resetCopyState();
+      setIsCopyChecked(false);
+      setCopyFromRuleId(null);
+      setCopiedReplacements([]);
     }
-  }, [isForwardsError, isCopyChecked]);
+  }, [isForwardsError, isForwardsFetching, isCopyChecked]);
 
   const sourceMap = useMemo(() => {
     const m: Record<string, string> = {};
@@ -197,7 +208,12 @@ export default function ForwardEdit() {
 
   // Prefill form from selected rule (always force is_active: false)
   useEffect(() => {
-    if (!copyFromRule) return;
+    if (!copyFromRule) {
+      lastPrefilledRuleIdRef.current = null;
+      return;
+    }
+    if (lastPrefilledRuleIdRef.current === copyFromRule.id) return;
+    lastPrefilledRuleIdRef.current = copyFromRule.id;
     setApiErrors({});
     setFormData({
       source_id: copyFromRule.source_id,
@@ -297,7 +313,7 @@ export default function ForwardEdit() {
 
   // Filtered Image List
   const filteredImages = useMemo(() => {
-    return availableImages.filter(img => 
+    return availableImages.filter(img =>
       img.toLowerCase().includes(imageSearch.toLowerCase())
     );
   }, [availableImages, imageSearch]);
@@ -392,7 +408,14 @@ export default function ForwardEdit() {
 
   // Submit Handler
   const handleSubmit = () => {
-    if (isCopyingReplacements || isCopiedReplacementsLoading) return;
+    if (
+      createRuleMutation.isPending ||
+      updateRuleMutation.isPending ||
+      isCopyingReplacements ||
+      isCopiedReplacementsLoading
+    ) {
+      return;
+    }
     setApiErrors({});
     if (isNewRule) {
       createRuleMutation.mutate(formData);
@@ -417,7 +440,15 @@ export default function ForwardEdit() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [formData, showImageBrowser, editingRepId, isCopyingReplacements, isCopiedReplacementsLoading]);
+  }, [
+    formData,
+    showImageBrowser,
+    editingRepId,
+    isCopyingReplacements,
+    isCopiedReplacementsLoading,
+    createRuleMutation.isPending,
+    updateRuleMutation.isPending,
+  ]);
 
   // Insert chip tokens at cursor helper
   const handleInsertToken = (token: string) => {
@@ -427,7 +458,7 @@ export default function ForwardEdit() {
       const end = input.selectionEnd ?? 0;
       const format = formData.attribution.format;
       const nextFormat = format.substring(0, start) + token + format.substring(end);
-      
+
       setFormData(prev => ({
         ...prev,
         attribution: { ...prev.attribution, format: nextFormat }
@@ -504,7 +535,7 @@ export default function ForwardEdit() {
 
   // Replacement Rules API operations
   const addReplacementMutation = useMutation({
-    mutationFn: (payload: ReplacementRulePayload) => 
+    mutationFn: (payload: ReplacementRulePayload) =>
       rulesApi.createReplacementRule(id!, payload),
     onSuccess: () => {
       toast.success("Replacement rule added.");
@@ -517,7 +548,7 @@ export default function ForwardEdit() {
   });
 
   const updateReplacementMutation = useMutation({
-    mutationFn: (payload: ReplacementRulePayload) => 
+    mutationFn: (payload: ReplacementRulePayload) =>
       rulesApi.updateReplacementRule(id!, editingRepId!, payload),
     onSuccess: () => {
       toast.success("Replacement rule updated.");
@@ -530,7 +561,7 @@ export default function ForwardEdit() {
   });
 
   const deleteReplacementMutation = useMutation({
-    mutationFn: (repId: string) => 
+    mutationFn: (repId: string) =>
       rulesApi.deleteReplacementRule(id!, repId),
     onSuccess: () => {
       toast.success("Replacement rule deleted.");
@@ -571,9 +602,9 @@ export default function ForwardEdit() {
     <div className="flex flex-col gap-5 max-w-4xl mx-auto w-full pb-16 select-none animate-fade-in">
       {/* Activation Banner */}
       {!isNewRule && ruleData && !ruleData.is_active && (
-        <ActivationBanner 
-          isActive={false} 
-          onActivate={() => activateMutation.mutate()} 
+        <ActivationBanner
+          isActive={false}
+          onActivate={() => activateMutation.mutate()}
           isLoading={activateMutation.isPending}
         />
       )}
@@ -592,8 +623,8 @@ export default function ForwardEdit() {
           <Button onClick={() => navigate("/forwards")} variant="outline" size="sm">
             Cancel
           </Button>
-          <Button 
-            onClick={handleSubmit} 
+          <Button
+            onClick={handleSubmit}
             disabled={createRuleMutation.isPending || updateRuleMutation.isPending || isCopyingReplacements || isCopiedReplacementsLoading}
             className="flex items-center gap-1.5"
             size="sm"
@@ -619,6 +650,9 @@ export default function ForwardEdit() {
                 onChange={e => {
                   if (e.target.checked) {
                     setIsCopyChecked(true);
+                    if (isForwardsError) {
+                      void refetchForwards();
+                    }
                   } else {
                     resetCopyState();
                   }
@@ -644,7 +678,9 @@ export default function ForwardEdit() {
                     } else {
                       setCopyFromRuleId(null);
                       setCopiedReplacements([]);
+                      lastPrefilledRuleIdRef.current = null;
                       setFormData(DEFAULT_RULE);
+                      setApiErrors({});
                     }
                   }}
                   placeholder="Select a forward to copy…"
@@ -678,8 +714,8 @@ export default function ForwardEdit() {
       {/* Accordion Panels */}
       <div className="flex flex-col gap-3.5 mt-1">
         {/* PANEL 1: Basic Config */}
-        <CollapsiblePanel 
-          title="1. Basic Config" 
+        <CollapsiblePanel
+          title="1. Basic Config"
           summary={getPanelSummary("basic")}
           isOpen={activePanels.has("basic")}
           onToggle={() => togglePanel("basic")}
@@ -790,11 +826,11 @@ export default function ForwardEdit() {
                   const checked = formData.media_type_filter.includes(type);
                   return (
                     <label key={type} className="inline-flex items-center gap-2 text-sm font-semibold select-none cursor-pointer">
-                      <input 
+                      <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => {
-                          const next = checked 
+                          const next = checked
                             ? formData.media_type_filter.filter(t => t !== type)
                             : [...formData.media_type_filter, type];
                           setFormData(prev => ({ ...prev, media_type_filter: next }));
@@ -812,7 +848,7 @@ export default function ForwardEdit() {
             </div>
 
             <div className="md:col-span-2 flex items-center gap-2 mt-2">
-              <input 
+              <input
                 type="checkbox"
                 id="is_active"
                 checked={formData.is_active}
@@ -827,15 +863,15 @@ export default function ForwardEdit() {
         </CollapsiblePanel>
 
         {/* PANEL 2: Time Window */}
-        <CollapsiblePanel 
-          title="2. Time Window" 
+        <CollapsiblePanel
+          title="2. Time Window"
           summary={getPanelSummary("time")}
           isOpen={activePanels.has("time")}
           onToggle={() => togglePanel("time")}
         >
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-2">
-              <input 
+              <input
                 type="checkbox"
                 id="time_enabled"
                 checked={formData.time_window !== null}
@@ -872,12 +908,12 @@ export default function ForwardEdit() {
                       const checked = formData.time_window!.days_of_week.includes(day);
                       return (
                         <label key={day} className="inline-flex items-center gap-1.5 text-xs font-bold select-none cursor-pointer">
-                          <input 
+                          <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => {
                               const current = formData.time_window!.days_of_week;
-                              const next = checked 
+                              const next = checked
                                 ? current.filter(d => d !== day)
                                 : [...current, day];
                               setFormData(prev => ({
@@ -960,8 +996,8 @@ export default function ForwardEdit() {
         </CollapsiblePanel>
 
         {/* PANEL 3: Sampling */}
-        <CollapsiblePanel 
-          title="3. Sampling" 
+        <CollapsiblePanel
+          title="3. Sampling"
           summary={getPanelSummary("sampling")}
           isOpen={activePanels.has("sampling")}
           onToggle={() => togglePanel("sampling")}
@@ -991,8 +1027,8 @@ export default function ForwardEdit() {
         </CollapsiblePanel>
 
         {/* PANEL 4: Keyword Filters */}
-        <CollapsiblePanel 
-          title="4. Keyword Filters" 
+        <CollapsiblePanel
+          title="4. Keyword Filters"
           summary={getPanelSummary("keywords")}
           isOpen={activePanels.has("keywords")}
           onToggle={() => togglePanel("keywords")}
@@ -1005,7 +1041,7 @@ export default function ForwardEdit() {
               <div className="flex gap-4">
                 {["literal", "regex"].map((mode) => (
                   <label key={mode} className="inline-flex items-center gap-1.5 text-sm font-semibold select-none cursor-pointer">
-                    <input 
+                    <input
                       type="radio"
                       name="keyword_match_mode"
                       value={mode}
@@ -1067,8 +1103,8 @@ export default function ForwardEdit() {
         </CollapsiblePanel>
 
         {/* PANEL 5: Content Transforms */}
-        <CollapsiblePanel 
-          title="5. Content Transforms" 
+        <CollapsiblePanel
+          title="5. Content Transforms"
           summary={getPanelSummary("transforms")}
           isOpen={activePanels.has("transforms")}
           onToggle={() => togglePanel("transforms")}
@@ -1081,7 +1117,7 @@ export default function ForwardEdit() {
               </span>
               <div className="flex flex-wrap gap-4">
                 <label className="inline-flex items-center gap-2 text-sm font-semibold select-none cursor-pointer">
-                  <input 
+                  <input
                     type="checkbox"
                     checked={formData.remove_links}
                     onChange={(e) => setFormData(prev => ({ ...prev, remove_links: e.target.checked }))}
@@ -1090,7 +1126,7 @@ export default function ForwardEdit() {
                   <span>Remove Links</span>
                 </label>
                 <label className="inline-flex items-center gap-2 text-sm font-semibold select-none cursor-pointer">
-                  <input 
+                  <input
                     type="checkbox"
                     checked={formData.remove_hashtags}
                     onChange={(e) => setFormData(prev => ({ ...prev, remove_hashtags: e.target.checked }))}
@@ -1099,7 +1135,7 @@ export default function ForwardEdit() {
                   <span>Remove Hashtags</span>
                 </label>
                 <label className="inline-flex items-center gap-2 text-sm font-semibold select-none cursor-pointer">
-                  <input 
+                  <input
                     type="checkbox"
                     checked={formData.remove_mentions}
                     onChange={(e) => setFormData(prev => ({ ...prev, remove_mentions: e.target.checked }))}
@@ -1120,7 +1156,7 @@ export default function ForwardEdit() {
               <div className="flex gap-4">
                 {["forward", "ignore", "caption_only"].map(mode => (
                   <label key={mode} className="inline-flex items-center gap-1.5 text-sm font-semibold select-none cursor-pointer">
-                    <input 
+                    <input
                       type="radio"
                       name="forward_media"
                       value={mode}
@@ -1141,7 +1177,7 @@ export default function ForwardEdit() {
             {(formData.forward_media === "forward" || formData.forward_media === "caption_only") && (
               <div className="border border-border p-4 bg-muted-bg/30 rounded-lg animate-in fade-in duration-200 flex flex-col gap-4">
                 <div className="flex items-center gap-2">
-                  <input 
+                  <input
                     type="checkbox"
                     id="media_rep_enabled"
                     checked={formData.media_replacement.enabled}
@@ -1174,9 +1210,9 @@ export default function ForwardEdit() {
                           placeholder="Browse folder or type filename..."
                           className="flex-grow h-10 px-3 border border-border rounded-md bg-card text-foreground focus:ring-primary focus:border-primary text-sm font-medium"
                         />
-                        <Button 
-                          type="button" 
-                          variant="outline" 
+                        <Button
+                          type="button"
+                          variant="outline"
                           onClick={() => setShowImageBrowser(true)}
                           className="flex items-center gap-1.5 shrink-0"
                         >
@@ -1200,7 +1236,7 @@ export default function ForwardEdit() {
                           { val: "none", label: "Clear caption (send image empty)" }
                         ].map(cMode => (
                           <label key={cMode.val} className="inline-flex items-center gap-1.5 text-xs font-bold select-none cursor-pointer">
-                            <input 
+                            <input
                               type="radio"
                               name="replacement_caption_mode"
                               value={cMode.val}
@@ -1226,7 +1262,7 @@ export default function ForwardEdit() {
             {/* Source references auto-replacement */}
             <div className="border border-border p-4 bg-muted-bg/30 rounded-lg flex flex-col gap-4">
               <div className="flex items-center gap-2">
-                <input 
+                <input
                   type="checkbox"
                   id="auto_refs_enabled"
                   checked={formData.auto_replace_source_refs.enabled}
@@ -1264,7 +1300,7 @@ export default function ForwardEdit() {
                   </div>
 
                   <div className="flex items-center gap-2 md:pt-6">
-                    <input 
+                    <input
                       type="checkbox"
                       id="refs_replace_display"
                       checked={formData.auto_replace_source_refs.replace_display_name}
@@ -1285,15 +1321,15 @@ export default function ForwardEdit() {
         </CollapsiblePanel>
 
         {/* PANEL 6: Attribution */}
-        <CollapsiblePanel 
-          title="6. Attribution" 
+        <CollapsiblePanel
+          title="6. Attribution"
           summary={getPanelSummary("attribution")}
           isOpen={activePanels.has("attribution")}
           onToggle={() => togglePanel("attribution")}
         >
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-2">
-              <input 
+              <input
                 type="checkbox"
                 id="att_enabled"
                 checked={formData.attribution.enabled}
@@ -1317,7 +1353,7 @@ export default function ForwardEdit() {
                   <div className="flex gap-4">
                     {["prefix", "suffix"].map(pos => (
                       <label key={pos} className="inline-flex items-center gap-1.5 text-sm font-semibold select-none cursor-pointer">
-                        <input 
+                        <input
                           type="radio"
                           name="att_position"
                           value={pos}
@@ -1394,8 +1430,8 @@ export default function ForwardEdit() {
         </CollapsiblePanel>
 
         {/* PANEL 7: Replacement Rules */}
-        <CollapsiblePanel 
-          title="7. Replacement Rules" 
+        <CollapsiblePanel
+          title="7. Replacement Rules"
           summary={getPanelSummary("replacements")}
           isOpen={activePanels.has("replacements")}
           onToggle={() => togglePanel("replacements")}
@@ -1492,9 +1528,9 @@ export default function ForwardEdit() {
                         />
                       </td>
                       <td className="py-2 px-3 text-center">
-                        <Button 
-                          type="button" 
-                          size="sm" 
+                        <Button
+                          type="button"
+                          size="sm"
                           onClick={() => addReplacementMutation.mutate(newRepRule)}
                           disabled={!newRepRule.search_text || addReplacementMutation.isPending}
                           className="h-8 py-1 px-3 flex items-center gap-1.5 w-full justify-center"
@@ -1555,7 +1591,7 @@ export default function ForwardEdit() {
                               </td>
                               <td className="py-2 px-3">
                                 <div className="flex gap-1.5 justify-center">
-                                  <Button 
+                                  <Button
                                     size="sm"
                                     onClick={() => updateReplacementMutation.mutate(editingRepData)}
                                     disabled={updateReplacementMutation.isPending}
@@ -1563,9 +1599,9 @@ export default function ForwardEdit() {
                                   >
                                     Save
                                   </Button>
-                                  <Button 
-                                    size="sm" 
-                                    variant="outline" 
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
                                     onClick={() => setEditingRepId(null)}
                                     className="h-8 px-2 text-xs font-semibold"
                                   >
@@ -1639,8 +1675,8 @@ export default function ForwardEdit() {
       {/* Media Gallery / Browse Modal Dialog */}
       {showImageBrowser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none">
-          <div 
-            className="fixed inset-0 bg-black/55 backdrop-blur-xs transition-opacity duration-200" 
+          <div
+            className="fixed inset-0 bg-black/55 backdrop-blur-xs transition-opacity duration-200"
             onClick={() => setShowImageBrowser(false)}
           />
           <div className="relative bg-card border border-border rounded-lg shadow-xl max-w-lg w-full p-6 flex flex-col max-h-[80vh] animate-in fade-in zoom-in-95 duration-200 z-10">
@@ -1653,9 +1689,9 @@ export default function ForwardEdit() {
             <h3 className="text-lg font-bold text-foreground mb-4">
               Browse Replacement Images
             </h3>
-            
+
             {/* Search filter input */}
-            <input 
+            <input
               type="text"
               value={imageSearch}
               onChange={(e) => setImageSearch(e.target.value)}
@@ -1691,7 +1727,7 @@ export default function ForwardEdit() {
                 ))
               )}
             </div>
-            
+
             <div className="mt-4 flex justify-end shrink-0">
               <Button type="button" variant="outline" onClick={() => setShowImageBrowser(false)}>
                 Close

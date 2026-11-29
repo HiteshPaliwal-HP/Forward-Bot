@@ -212,7 +212,7 @@ ssh -i "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\OracleKeys\ss
 ### Step 3 — Pull latest code
 
 ```bash
-cd ~/Forward-Bot
+cd ~/Forward-Bo
 git pull
 ```
 

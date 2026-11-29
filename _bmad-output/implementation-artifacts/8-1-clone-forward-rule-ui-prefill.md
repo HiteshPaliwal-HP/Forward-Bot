@@ -137,6 +137,27 @@ so that I can quickly spin up similar rules without re-entering every field from
 - [x] **9. Verify Build** (AC-7)
   - [x] Run `npm run build` in `web/` — zero TypeScript errors
 
+### Review Findings
+
+- [x] [Review][Patch] Sticky `isForwardsError` blocks retrying after `fetchRules` fails [web/src/pages/ForwardEdit.tsx:158-170]
+- [x] [Review][Patch] Background refetch of `forwardsData` silently overwrites unsaved form edits [web/src/pages/ForwardEdit.tsx:188-220]
+- [x] [Review][Patch] `Ctrl+Enter` / `Cmd+Enter` can trigger duplicate rule creation while mutation is pending [web/src/pages/ForwardEdit.tsx:394-420]
+- [x] [Review][Patch] Unsaved form edits wiped when `fetchRules` fails [web/src/pages/ForwardEdit.tsx:165-170]
+- [x] [Review][Patch] Clearing `SearchableSelect` omits `setApiErrors({})` [web/src/pages/ForwardEdit.tsx:644-648]
+- [x] [Review][Patch] Missing error-recovery test when fetching existing forwards fails [web/src/pages/ForwardEdit.test.tsx:136-287]
+- [x] [Review][Patch] Missing verification of save guard while replacement rules are loading [web/src/pages/ForwardEdit.test.tsx:194-287]
+- [x] [Review][Patch] Clearing prefill does not verify that `formData` resets to `DEFAULT_RULE` [web/src/pages/ForwardEdit.test.tsx:185-208]
+- [x] [Review][Patch] Missing test for creating a rule when `copiedReplacements` is empty [web/src/pages/ForwardEdit.test.tsx:162-287]
+
+#### Rejected
+- **Failed replacement-rules fetch silently allows saving without replacements** (`low`): `toast.error` already alerts the operator and Panel 7 shows no replacement rules; rare failure after `fetchRules` succeeded and blocking Save or adding retry UI adds extra branches.
+- **Silent truncation at 200 rules and missing empty state** (`low`): `page_size: 200` matches Task 2; single-operator bot is unlikely to exceed 200 forwarding rules in everyday use and pagination/warnings add UI complexity.
+- **Stale 60-second cache on copy queries** (`false`): `createRuleMutation` and `updateRuleMutation` already invalidate `queryKeys.rules.list()`, which prefix-matches `[...queryKeys.rules.list(), "all", 200]`, and `staleTime: 60_000` matches Dev Notes.
+- **Missing Panel 7 loading state while fetching copied replacements** (`low`): transient local API fetch while Panel 7 is collapsed by default; adding a loading skeleton inside Panel 7 adds UI branches.
+- **Missing cache invalidation for `queryKeys.rules.replacements(createdRule.id)` on save** (`false`): `createdRule.id` is newly created so no cached entry exists for its replacements yet.
+- **No way to exclude copied replacements before saving or retry partial failures** (`false`): contradicts AC-3 (non-editable preview table) and AC-4 (persistent error toast + redirect on partial failure).
+- **Navigating away while replacement rules are sequentially copying redirects back to `/forwards`** (`low`): unlikely in everyday use since sequential local API calls complete rapidly; adding `isMountedRef` + cleanup adds ref/lifecycle complexity.
+
 ---
 
 ## Dev Notes

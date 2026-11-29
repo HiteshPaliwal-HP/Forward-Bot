@@ -53,7 +53,7 @@ import ForwardEdit from '../pages/ForwardEdit'
 import { rulesApi } from '@/api/rules'
 import { toast } from 'sonner'
 
-const mockRulesApi = rulesApi as {
+const mockRulesApi = rulesApi as unknown as {
   fetchRules: Mock
   fetchRule: Mock
   createRule: Mock
@@ -177,9 +177,11 @@ describe('ForwardEdit — Copy from existing forward', () => {
     expect(screen.getByText('2 rule(s) to copy')).toBeInTheDocument()
 
     // Clear prefill via banner dismiss button and verify form/banner/preview reset
+    expect(screen.getByDisplayValue('@dest_a')).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Clear prefill'))
     expect(screen.queryByText(/Prefilled from:/i)).not.toBeInTheDocument()
     expect(screen.queryByText('These replacement rules will be copied when you save.')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue('@dest_a')).not.toBeInTheDocument()
 
     // Re-select rule and verify Save sends is_active: false even though source rule had is_active: true
     fireEvent.click(await screen.findByLabelText(/Copy from existing forward/i))
@@ -278,5 +280,95 @@ describe('ForwardEdit — Copy from existing forward', () => {
       'Rule created, but failed to copy replacements: \\d+',
       { duration: Infinity }
     )
+  })
+
+  it('recovers from fetchRules failure, preserves manual edits, and allows retrying', async () => {
+    mockRulesApi.fetchRules.mockRejectedValueOnce(new Error('Network error'))
+
+    renderForwardEdit('/forwards/new?panels=basic')
+
+    const destInput = await screen.findByPlaceholderText(/@my_destination_channel/i)
+    fireEvent.change(destInput, { target: { value: '@manual_dest' } })
+
+    const checkbox = screen.getByLabelText(/Copy from existing forward/i)
+    fireEvent.click(checkbox)
+
+    await waitFor(() => {
+      expect(mockToast.error).toHaveBeenCalledWith('Failed to load existing forwards — cannot prefill.')
+    })
+    expect(checkbox).not.toBeChecked()
+    expect(screen.getByDisplayValue('@manual_dest')).toBeInTheDocument()
+
+    // Re-checking retries fetchRules and succeeds
+    fireEvent.click(checkbox)
+    expect(await screen.findByText('Select a forward to copy…')).toBeInTheDocument()
+  })
+
+  it('disables Save Rule and blocks Ctrl+Enter while replacement rules are loading or createRule is pending', async () => {
+    let resolveReplacements!: (value: { items: ReplacementRule[] }) => void
+    mockRulesApi.fetchReplacementRules.mockImplementationOnce(
+      () => new Promise(resolve => { resolveReplacements = resolve })
+    )
+
+    let resolveCreate!: (value: ForwardingRule) => void
+    mockRulesApi.createRule.mockImplementationOnce(
+      () => new Promise(resolve => { resolveCreate = resolve })
+    )
+
+    renderForwardEdit('/forwards/new')
+
+    fireEvent.click(await screen.findByLabelText(/Copy from existing forward/i))
+    fireEvent.click(await screen.findByText('Select a forward to copy…'))
+    fireEvent.click(await screen.findByText('Alpha Source → @dest_a'))
+
+    const saveBtn = screen.getByRole('button', { name: /Save Rule/i })
+    await waitFor(() => {
+      expect(saveBtn).toBeDisabled()
+    })
+
+    // Ctrl+Enter is blocked while replacements are loading
+    fireEvent.keyDown(document, { key: 'Enter', ctrlKey: true })
+    expect(mockRulesApi.createRule).not.toHaveBeenCalled()
+
+    resolveReplacements({ items: [] })
+    await waitFor(() => {
+      expect(saveBtn).not.toBeDisabled()
+    })
+
+    // Ctrl+Enter submits once, and a second Ctrl+Enter while pending is ignored
+    fireEvent.keyDown(document, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => {
+      expect(mockRulesApi.createRule).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.keyDown(document, { key: 'Enter', ctrlKey: true })
+    expect(mockRulesApi.createRule).toHaveBeenCalledTimes(1)
+
+    resolveCreate(makeRule({ id: 'new-rule-100', is_active: false }))
+    await waitFor(() => {
+      expect(screen.getByText('Forwards List Page')).toBeInTheDocument()
+    })
+  })
+
+  it('creates rule with standard toast and no replacement calls when copiedReplacements is empty', async () => {
+    mockRulesApi.fetchReplacementRules.mockResolvedValueOnce({ items: [] })
+
+    renderForwardEdit('/forwards/new')
+
+    fireEvent.click(await screen.findByLabelText(/Copy from existing forward/i))
+    fireEvent.click(await screen.findByText('Select a forward to copy…'))
+    fireEvent.click(await screen.findByText('Alpha Source → @dest_a'))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Prefilled from:/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Save Rule/i })).not.toBeDisabled()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Rule/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Forwards List Page')).toBeInTheDocument()
+    })
+    expect(mockRulesApi.createReplacementRule).not.toHaveBeenCalled()
+    expect(mockToast.success).toHaveBeenCalledWith('Rule created successfully.')
   })
 })
