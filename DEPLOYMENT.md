@@ -212,7 +212,7 @@ ssh -i "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\OracleKeys\ss
 ### Step 3 — Pull latest code
 
 ```bash
-cd ~/Forward-Bo
+cd ~/Forward-Bot
 git pull
 ```
 
@@ -251,10 +251,13 @@ npx vite build
 
 > Use `npx vite build` (not `npm run build`) to skip TypeScript test errors.
 
-### Step 2 — Upload built files to server
+### Step 2 — Upload built files to server (Windows PowerShell)
+
+Clean any previous `/tmp/web-dist` on the server first, then upload using `-O` (legacy SCP mode, required on newer Windows OpenSSH):
 
 ```powershell
-scp -r -i "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\OracleKeys\ssh-key-2026-08-09.key" "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\web\dist" ubuntu@130.210.17.247:/tmp/web-dist
+ssh -i "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\OracleKeys\ssh-key-2026-08-09.key" ubuntu@130.210.17.247 "sudo rm -rf /tmp/web-dist"
+scp -O -r -i "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\OracleKeys\ssh-key-2026-08-09.key" "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\web\dist" ubuntu@130.210.17.247:/tmp/web-dist
 ```
 
 ### Step 3 — Deploy on server (SSH window)
@@ -262,6 +265,7 @@ scp -r -i "C:\Users\Hitesh - HP\OneDrive\Documents\Github\Forward-Bot\OracleKeys
 ```bash
 sudo cp -r /tmp/web-dist/* /app/static/
 sudo chown -R ubuntu:ubuntu /app/static/
+sudo rm -rf /tmp/web-dist
 sudo systemctl restart forward-bot
 ```
 
